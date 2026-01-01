@@ -1,0 +1,238 @@
+﻿<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>工讀生勞健保與健康幣系統 (含初始化)</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body {
+            padding: 20px;
+            background-color: #f8f9fa;
+            font-family: "Microsoft JhengHei", sans-serif;
+        }
+
+        .card {
+            max-width: 600px;
+            margin: 0 auto;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+        }
+
+        .status-tag {
+            background-color: #e7f1ff;
+            color: #0d6efd;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-weight: bold;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background: #2d2d2d;
+            color: #76d7c4;
+            padding: 15px;
+            border-radius: 5px;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+
+        <div class="card p-4 mb-4 border-primary">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h3 class="m-0 text-primary">步驟 0：環境初始化</h3>
+                <span class="badge bg-primary">必要</span>
+            </div>
+            <p class="text-muted">伺服器可能沒有「勞保局」和「工讀生」的資料。請先點擊此按鈕建立基本資料，以免後續操作失敗。</p>
+            <button id="btnInit" class="btn btn-outline-primary w-100" onclick="initEnvironment()">
+                建立基本資料 (Organization & Patient)
+            </button>
+            <div id="initResult" class="mt-2 text-success fw-bold"></div>
+        </div>
+
+        <div class="card p-4 mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h3 class="m-0">1. 勞健保繳費作業</h3>
+                <span class="status-tag">PaymentNotice</span>
+            </div>
+            <p class="text-muted">User Story 1: 雇主完成繳費後，發送通知給 FHIR 伺服器。</p>
+            <hr>
+            <div class="mb-3">
+                <strong>應繳金額：</strong> <span class="text-danger fw-bold">907.5 TWD</span>
+            </div>
+            <button id="btnSubmit" class="btn btn-primary w-100" onclick="postInsurance()">
+                確認送出繳費通知 (POST)
+            </button>
+            <hr>
+            <h5>執行結果：</h5>
+            <pre id="insAccountResult">等待操作...</pre>
+        </div>
+
+        <div class="card p-4 mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h3 class="m-0">2. 對帳確認作業</h3>
+                <span class="status-tag" style="background-color: #d1fae5; color: #059669;">PaymentReconciliation</span>
+            </div>
+            <p class="text-muted">當勞保局確認收款後，建立對帳單以結清帳戶餘額。</p>
+            <hr>
+            <div class="mb-3">
+                <strong>對帳狀態：</strong> <span class="badge bg-success">支付完成 (complete)</span>
+            </div>
+            <button id="btnReconcile" class="btn btn-success w-100" onclick="postReconciliation()">
+                上傳對帳結果 (PaymentReconciliation)
+            </button>
+            <hr>
+            <h5>執行結果：</h5>
+            <pre id="reconciliationResult">等待操作...</pre>
+        </div>
+
+        <div class="card p-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h3 class="m-0">3. 健康幣消費系統</h3>
+                <span class="status-tag" style="background-color: #ffedd5; color: #c2410c;">Invoice</span>
+            </div>
+            <p class="text-muted">User Story 2: 民眾使用累積的健康幣，向合作商家兌換商品。</p>
+            <hr>
+            <div class="mb-3">
+                <strong>消費項目：</strong> 健康餐盒 (扣除 50 HCOIN)
+            </div>
+            <button id="btnInvoice" class="btn btn-warning w-100" onclick="postInvoice()">
+                確認消費扣點 (Invoice)
+            </button>
+            <hr>
+            <h5>執行結果：</h5>
+            <pre id="invoiceResult">等待操作...</pre>
+        </div>
+
+    </div>
+
+    <script>
+        const FHIR_BASE = 'https://hapi.fhir.tw/fhir';
+
+        // ★ 0. 初始化環境：建立勞保局與工讀生資料
+        async function initEnvironment() {
+        const btn = document.getElementById('btnInit');
+        const resultDiv = document.getElementById('initResult');
+        btn.disabled = true;
+        btn.textContent = "建立中...";
+
+        // 建立勞保局 (Organization) - 使用 PUT 固定 ID
+        const orgBody = {
+        resourceType: "Organization",
+        id: "labor-insurance",
+        name: "勞動部勞工保險局"
+        };
+
+        // 建立工讀生 (Patient) - 使用 PUT 固定 ID
+        const patientBody = {
+        resourceType: "Patient",
+        id: "patient-001",
+        name: [{ text: "王小明" }]
+        };
+
+        try {
+        // 同時發送兩個請求
+        await fetch(`${FHIR_BASE}/Organization/labor-insurance`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/fhir+json' },
+        body: JSON.stringify(orgBody)
+        });
+
+        await fetch(`${FHIR_BASE}/Patient/patient-001`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/fhir+json' },
+        body: JSON.stringify(patientBody)
+        });
+
+        resultDiv.textContent = "✅ 成功！勞保局與工讀生資料已建立，現在可以執行下面功能了。";
+        btn.textContent = "環境初始化完成";
+        } catch (err) {
+        resultDiv.textContent = "❌ 初始化失敗: " + err.message;
+        btn.disabled = false;
+        }
+        }
+
+        // 1. 繳費通知
+        async function postInsurance() {
+        const btn = document.getElementById('btnSubmit');
+        btn.disabled = true; document.getElementById('insAccountResult').textContent = "傳送中...";
+
+        const body = {
+        resourceType: "PaymentNotice",
+        status: "active",
+        created: new Date().toISOString(),
+        amount: { value: 907.5, currency: "TWD" },
+        // 這裡會參照到剛剛建立的 labor-insurance
+        recipient: { reference: "Organization/labor-insurance", display: "勞動部勞工保險局" },
+        paymentStatus: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/paymentstatus", code: "paid" }] }
+        };
+        await sendPost('/PaymentNotice', body, 'insAccountResult');
+        btn.disabled = false;
+        }
+
+        // 2. 對帳確認
+        async function postReconciliation() {
+        const btn = document.getElementById('btnReconcile');
+        btn.disabled = true; document.getElementById('reconciliationResult').textContent = "對帳中...";
+
+        const body = {
+        resourceType: "PaymentReconciliation",
+        status: "active",
+        created: new Date().toISOString(),
+        paymentDate: new Date().toISOString().split('T')[0],
+        period: { start: new Date().toISOString(), end: new Date().toISOString() },
+        // 這裡也會參照到 labor-insurance，如果沒做初始化就會報錯 400
+        requestor: { reference: "Organization/labor-insurance", display: "勞動部勞工保險局" },
+        outcome: "complete",
+        disposition: "113年1月份工讀生勞保費結算",
+        paymentAmount: { value: 907.5, currency: "TWD" }
+        };
+        await sendPost('/PaymentReconciliation', body, 'reconciliationResult');
+        btn.disabled = false;
+        }
+
+        // 3. 健康幣消費
+        async function postInvoice() {
+        const btn = document.getElementById('btnInvoice');
+        btn.disabled = true; document.getElementById('invoiceResult').textContent = "交易處理中...";
+
+        const body = {
+        resourceType: "Invoice",
+        status: "issued",
+        date: new Date().toISOString(),
+        // 這裡參照到 patient-001
+        subject: { reference: "Patient/patient-001", display: "王小明" },
+        totalGross: { value: 50, currency: "HCOIN" },
+        note: [{ text: "兌換健康餐盒" }]
+        };
+        await sendPost('/Invoice', body, 'invoiceResult');
+        btn.disabled = false;
+        }
+
+        // 通用發送工具
+        async function sendPost(path, body, displayId) {
+        const el = document.getElementById(displayId);
+        try {
+        const res = await fetch(FHIR_BASE + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/fhir+json' },
+        body: JSON.stringify(body)
+        });
+
+        if (!res.ok) {
+        const errorDetails = await res.text();
+        throw new Error(`HTTP 錯誤! 狀態碼: ${res.status}\n伺服器回應: ${errorDetails}`);
+        }
+
+        const data = await res.json();
+        el.textContent = "★ 成功上傳至 FHIR Server!\n\nID: " + data.id + "\n\n" + JSON.stringify(data, null, 2);
+        } catch (err) {
+        el.textContent = "❌ 上傳失敗: " + err.message;
+        }
+        }
+    </script>
+</body>
+</html>
